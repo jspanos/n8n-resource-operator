@@ -24,9 +24,12 @@ password="Aa1$(openssl rand -hex 12)"
 
 for _ in $(seq 1 60); do
   # /healthz answers before the REST API is mounted; wait for the API itself.
-  curl -fsS "$url/rest/settings" >/dev/null 2>&1 && break
+  # /rest/settings can answer while startup is still finishing; readiness says done.
+  curl -fsS "$url/rest/settings" >/dev/null 2>&1 &&
+    curl -fsS "$url/healthz/readiness" >/dev/null 2>&1 && break
   sleep 2
 done
+sleep 2
 
 curl -fsS -c "$jar" -H 'Content-Type: application/json' "$url/rest/owner/setup" \
   -d "{\"email\":\"$email\",\"firstName\":\"Test\",\"lastName\":\"Owner\",\"password\":\"$password\"}" >/dev/null
