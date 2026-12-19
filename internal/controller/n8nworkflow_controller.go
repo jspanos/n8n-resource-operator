@@ -200,12 +200,25 @@ func (r *N8nWorkflowReconciler) reconcileWorkflow(ctx context.Context, workflow 
 		return ctrl.Result{RequeueAfter: defaultRequeueInterval}, nil
 	}
 
-	// Calculate spec hash to detect CRD changes
-	currentSpecHash := r.calculateSpecHash(workflow)
+	// Resolve spec.errorWorkflowRef to the referenced workflow's n8n ID
+	errorWorkflowID, notReady := r.resolveErrorWorkflowID(ctx, workflow)
+	if notReady != "" {
+		log.Info("Waiting for error workflow", "errorWorkflowRef", workflow.Spec.ErrorWorkflowRef, "reason", notReady)
+		r.setCondition(workflow, n8nv1alpha1.ConditionTypeReady, metav1.ConditionFalse,
+			n8nv1alpha1.ReasonErrorWorkflowNotReady, notReady)
+		if statusErr := r.Status().Update(ctx, workflow); statusErr != nil {
+			log.Error(statusErr, "Failed to update status")
+		}
+		return ctrl.Result{RequeueAfter: errorRequeueInterval}, nil
+	}
+
+	// Calculate spec hash to detect CRD changes. The resolved error workflow ID is
+	// part of it, so a recreated error workflow (new ID) updates this one too.
+	currentSpecHash := r.calculateSpecHash(workflow, errorWorkflowID)
 	specChanged := workflow.Status.SpecHash != currentSpecHash
 
 	// Convert CRD workflow spec to n8n workflow
-	n8nWorkflow, err := r.convertToN8nWorkflow(workflow)
+	n8nWorkflow, err := r.convertToN8nWorkflow(workflow, errorWorkflowID)
 	if err != nil {
 		log.Error(err, "Failed to convert workflow spec")
 		r.setCondition(workflow, n8nv1alpha1.ConditionTypeReady, metav1.ConditionFalse,
@@ -417,8 +430,34 @@ func (r *N8nWorkflowReconciler) handleDeletion(ctx context.Context, workflow *n8
 	return ctrl.Result{}, nil
 }
 
-// convertToN8nWorkflow converts the CRD spec to an n8n API workflow
-func (r *N8nWorkflowReconciler) convertToN8nWorkflow(workflow *n8nv1alpha1.N8nWorkflow) (*n8n.Workflow, error) {
+// resolveErrorWorkflowID returns the n8n ID of the workflow named by
+// spec.errorWorkflowRef ("" when no ref is set). When the ref is set but cannot be
+// used yet, it returns a non-empty reason instead.
+func (r *N8nWorkflowReconciler) resolveErrorWorkflowID(ctx context.Context, workflow *n8nv1alpha1.N8nWorkflow) (id string, notReady string) {
+	ref := workflow.Spec.ErrorWorkflowRef
+	if ref == "" {
+		return "", ""
+	}
+	if ref == workflow.Name {
+		return "", "errorWorkflowRef names this workflow itself"
+	}
+	target := &n8nv1alpha1.N8nWorkflow{}
+	if err := r.Get(ctx, types.NamespacedName{Name: ref, Namespace: workflow.Namespace}, target); err != nil {
+		return "", fmt.Sprintf("error workflow %q: %v", ref, err)
+	}
+	if target.Spec.InstanceRef != workflow.Spec.InstanceRef {
+		return "", fmt.Sprintf("error workflow %q is on instance %q, not %q",
+			ref, target.Spec.InstanceRef, workflow.Spec.InstanceRef)
+	}
+	if target.Status.WorkflowID == "" {
+		return "", fmt.Sprintf("error workflow %q has no n8n ID yet", ref)
+	}
+	return target.Status.WorkflowID, ""
+}
+
+// convertToN8nWorkflow converts the CRD spec to an n8n API workflow. A non-empty
+// errorWorkflowID is written to settings.errorWorkflow, replacing any set there.
+func (r *N8nWorkflowReconciler) convertToN8nWorkflow(workflow *n8nv1alpha1.N8nWorkflow, errorWorkflowID string) (*n8n.Workflow, error) {
 	n8nWorkflow := &n8n.Workflow{
 		Name:   workflow.Spec.Workflow.Name,
 		Active: workflow.Spec.Active,
@@ -453,6 +492,12 @@ func (r *N8nWorkflowReconciler) convertToN8nWorkflow(workflow *n8nv1alpha1.N8nWo
 		}
 		n8nWorkflow.Settings = settings
 	}
+	if errorWorkflowID != "" {
+		if n8nWorkflow.Settings == nil {
+			n8nWorkflow.Settings = map[string]any{}
+		}
+		n8nWorkflow.Settings["errorWorkflow"] = errorWorkflowID
+	}
 
 	// Convert static data
 	if workflow.Spec.Workflow.StaticData != nil && workflow.Spec.Workflow.StaticData.Raw != nil {
@@ -477,14 +522,18 @@ func (r *N8nWorkflowReconciler) convertToN8nWorkflow(workflow *n8nv1alpha1.N8nWo
 
 // calculateSpecHash calculates a SHA256 hash of the workflow spec
 // Used to detect changes in the CRD without comparing to n8n
-func (r *N8nWorkflowReconciler) calculateSpecHash(workflow *n8nv1alpha1.N8nWorkflow) string {
-	// Create a struct with just the fields we care about for comparison
+func (r *N8nWorkflowReconciler) calculateSpecHash(workflow *n8nv1alpha1.N8nWorkflow, errorWorkflowID string) string {
+	// Create a struct with just the fields we care about for comparison.
+	// errorWorkflow is omitted when empty so hashes of workflows without a ref
+	// stay the same as before the field existed (no needless update on upgrade).
 	specData := struct {
-		Active   bool                             `json:"active"`
-		Workflow n8nv1alpha1.WorkflowSpec         `json:"workflow"`
+		Active        bool                     `json:"active"`
+		Workflow      n8nv1alpha1.WorkflowSpec `json:"workflow"`
+		ErrorWorkflow string                   `json:"errorWorkflow,omitempty"`
 	}{
-		Active:   workflow.Spec.Active,
-		Workflow: workflow.Spec.Workflow,
+		Active:        workflow.Spec.Active,
+		Workflow:      workflow.Spec.Workflow,
+		ErrorWorkflow: errorWorkflowID,
 	}
 
 	data, err := json.Marshal(specData)

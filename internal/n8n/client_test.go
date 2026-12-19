@@ -338,7 +338,10 @@ func TestWorkflowRequestAlwaysSendsRequiredFields(t *testing.T) {
 	client := NewClient(server.URL, "test-key")
 	for _, call := range []func() error{
 		func() error { _, err := client.CreateWorkflow(context.Background(), &Workflow{Name: "x"}); return err },
-		func() error { _, err := client.UpdateWorkflow(context.Background(), "1", &Workflow{Name: "x"}); return err },
+		func() error {
+			_, err := client.UpdateWorkflow(context.Background(), "1", &Workflow{Name: "x"})
+			return err
+		},
 	} {
 		got = nil
 		if err := call(); err != nil {
