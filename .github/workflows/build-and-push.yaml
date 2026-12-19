@@ -16,6 +16,9 @@ env:
 
 jobs:
   test:
+    # Public repo, self-hosted runners in the home cluster: never run code from a fork's PR.
+    # build-and-push and helm need this job, so they are skipped with it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: arc-runner-n8n-resource-operator
     container:
       image: golang:1.24-alpine
@@ -26,6 +29,7 @@ jobs:
       # github.ref is refs/tags/vX, or refs/pull/N/merge on a PR (ref_name "N/merge" is no branch)
       - name: Checkout code
         run: |
+          git config --global --add safe.directory "$PWD"
           git init -q .
           git fetch -q --depth 1 \
             https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git \
@@ -95,6 +99,7 @@ jobs:
 
       - name: Checkout code
         run: |
+          git config --global --add safe.directory "$PWD"
           git init -q .
           git fetch -q --depth 1 \
             https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git \
