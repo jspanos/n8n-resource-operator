@@ -16,6 +16,9 @@ env:
 
 jobs:
   test:
+    # Public repo, self-hosted runners in the home cluster: never run code from a fork's PR.
+    # build-and-push and helm need this job, so they are skipped with it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: arc-runner-n8n-resource-operator
     container:
       image: golang:1.24-alpine
@@ -23,18 +26,21 @@ jobs:
       - name: Install dependencies
         run: apk add --no-cache git make bash
 
+      # github.ref is refs/tags/vX, or refs/pull/N/merge on a PR (ref_name "N/merge" is no branch)
       - name: Checkout code
         run: |
-          git clone --depth 1 --branch ${GITHUB_REF_NAME} \
-            https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git .
-        env:
-          GITHUB_REF_NAME: ${{ github.ref_name }}
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          git fetch -q --depth 1 \
+            https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git \
+            "${{ github.ref }}"
+          git checkout -q FETCH_HEAD
 
       - name: Run tests
         run: |
           go mod tidy
-          # Run only n8n client tests (controller tests require envtest/kubebuilder)
-          go test ./internal/n8n/... -v
+          # n8n client and API type tests (controller tests require envtest/kubebuilder)
+          go test ./internal/n8n/... ./api/... -v
 
   build-and-push:
     runs-on: arc-runner-n8n-resource-operator
@@ -45,7 +51,7 @@ jobs:
       - name: Checkout code
         run: |
           wget -q -O repo.tar.gz \
-            "https://api.github.com/repos/${{ github.repository }}/tarball/${{ github.ref_name }}" \
+            "https://api.github.com/repos/${{ github.repository }}/tarball/${{ github.sha }}" \
             --header="Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}"
           mkdir -p src
           tar -xzf repo.tar.gz --strip-components=1 -C src
@@ -55,7 +61,8 @@ jobs:
       - name: Set up version
         id: version
         run: |
-          VERSION="${{ github.ref_name }}"
+          # A tag vX.Y.Z gives X.Y.Z; a PR (ref_name "N/merge", no semver) gives 0.0.0-pr.N
+          VERSION="${{ github.event_name == 'pull_request' && format('0.0.0-pr.{0}', github.event.pull_request.number) || github.ref_name }}"
           VERSION="${VERSION#v}"
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "Building version: ${VERSION}"
@@ -93,15 +100,18 @@ jobs:
 
       - name: Checkout code
         run: |
-          git clone --depth 1 --branch ${GITHUB_REF_NAME} \
-            https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git .
-        env:
-          GITHUB_REF_NAME: ${{ github.ref_name }}
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          git fetch -q --depth 1 \
+            https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git \
+            "${{ github.ref }}"
+          git checkout -q FETCH_HEAD
 
       - name: Set up version
         id: version
         run: |
-          VERSION="${{ github.ref_name }}"
+          # A tag vX.Y.Z gives X.Y.Z; a PR (ref_name "N/merge", no semver) gives 0.0.0-pr.N
+          VERSION="${{ github.event_name == 'pull_request' && format('0.0.0-pr.{0}', github.event.pull_request.number) || github.ref_name }}"
           VERSION="${VERSION#v}"
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "Chart version: ${VERSION}"
