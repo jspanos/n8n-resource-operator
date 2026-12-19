@@ -90,7 +90,7 @@ type N8nWorkflowSpec struct {
 	// Whether the workflow should be active
 	// +kubebuilder:default=true
 	// +optional
-	Active bool `json:"active,omitempty"`
+	Active bool `json:"active"` // no omitempty: r.Update would drop false and the default would make it true
 
 	// The n8n workflow definition
 	// +kubebuilder:validation:Required
