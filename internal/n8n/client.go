@@ -60,14 +60,37 @@ type Workflow struct {
 	Meta        map[string]any   `json:"meta,omitempty"`
 }
 
-// WorkflowCreateRequest is used when creating a workflow (active is read-only in n8n API)
+// WorkflowCreateRequest is used when creating a workflow (active is read-only in n8n API).
+// n8n requires nodes, connections and settings on create and update, even when empty
+// (a lone trigger has no connections), so those three are never omitted.
 type WorkflowCreateRequest struct {
 	Name        string           `json:"name"`
-	Nodes       []map[string]any `json:"nodes,omitempty"`
-	Connections map[string]any   `json:"connections,omitempty"`
-	Settings    map[string]any   `json:"settings,omitempty"`
+	Nodes       []map[string]any `json:"nodes"`
+	Connections map[string]any   `json:"connections"`
+	Settings    map[string]any   `json:"settings"`
 	StaticData  map[string]any   `json:"staticData,omitempty"`
 	PinData     map[string]any   `json:"pinData,omitempty"`
+}
+
+func newWorkflowRequest(w *Workflow) *WorkflowCreateRequest {
+	req := &WorkflowCreateRequest{
+		Name:        w.Name,
+		Nodes:       w.Nodes,
+		Connections: w.Connections,
+		Settings:    w.Settings,
+		StaticData:  w.StaticData,
+		PinData:     w.PinData,
+	}
+	if req.Nodes == nil {
+		req.Nodes = []map[string]any{}
+	}
+	if req.Connections == nil {
+		req.Connections = map[string]any{}
+	}
+	if req.Settings == nil {
+		req.Settings = map[string]any{}
+	}
+	return req
 }
 
 // WorkflowListResponse represents the response from listing workflows
@@ -197,14 +220,7 @@ func (c *Client) GetWorkflowByName(ctx context.Context, name string) (*Workflow,
 // CreateWorkflow creates a new workflow in n8n
 func (c *Client) CreateWorkflow(ctx context.Context, workflow *Workflow) (*Workflow, error) {
 	// Use WorkflowCreateRequest to exclude the 'active' field (read-only in n8n API)
-	createReq := &WorkflowCreateRequest{
-		Name:        workflow.Name,
-		Nodes:       workflow.Nodes,
-		Connections: workflow.Connections,
-		Settings:    workflow.Settings,
-		StaticData:  workflow.StaticData,
-		PinData:     workflow.PinData,
-	}
+	createReq := newWorkflowRequest(workflow)
 
 	respBody, err := c.doRequest(ctx, http.MethodPost, "/api/v1/workflows", createReq)
 	if err != nil {
@@ -222,14 +238,7 @@ func (c *Client) CreateWorkflow(ctx context.Context, workflow *Workflow) (*Workf
 // UpdateWorkflow updates an existing workflow
 func (c *Client) UpdateWorkflow(ctx context.Context, id string, workflow *Workflow) (*Workflow, error) {
 	// Use WorkflowCreateRequest to exclude the 'active' field (read-only in n8n API)
-	updateReq := &WorkflowCreateRequest{
-		Name:        workflow.Name,
-		Nodes:       workflow.Nodes,
-		Connections: workflow.Connections,
-		Settings:    workflow.Settings,
-		StaticData:  workflow.StaticData,
-		PinData:     workflow.PinData,
-	}
+	updateReq := newWorkflowRequest(workflow)
 
 	respBody, err := c.doRequest(ctx, http.MethodPut, "/api/v1/workflows/"+id, updateReq)
 	if err != nil {

@@ -322,3 +322,35 @@ func TestHealthCheck(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// n8n (v1 and v2) rejects a create or update without nodes, connections or settings,
+// and a workflow with a lone trigger has no connections.
+func TestWorkflowRequestAlwaysSendsRequiredFields(t *testing.T) {
+	var got map[string]json.RawMessage
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		json.NewEncoder(w).Encode(Workflow{ID: "1", Name: "x"})
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "test-key")
+	for _, call := range []func() error{
+		func() error { _, err := client.CreateWorkflow(context.Background(), &Workflow{Name: "x"}); return err },
+		func() error { _, err := client.UpdateWorkflow(context.Background(), "1", &Workflow{Name: "x"}); return err },
+	} {
+		got = nil
+		if err := call(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for field, want := range map[string]string{"nodes": "[]", "connections": "{}", "settings": "{}"} {
+			if string(got[field]) != want {
+				t.Errorf("%s = %s, want %s", field, got[field], want)
+			}
+		}
+		if _, ok := got["active"]; ok {
+			t.Error("active must not be sent: it is read-only in the n8n API")
+		}
+	}
+}
