@@ -61,7 +61,8 @@ jobs:
       - name: Set up version
         id: version
         run: |
-          VERSION="${{ github.ref_name }}"
+          # A tag vX.Y.Z gives X.Y.Z; a PR (ref_name "N/merge", no semver) gives 0.0.0-pr.N
+          VERSION="${{ github.event_name == 'pull_request' && format('0.0.0-pr.{0}', github.event.pull_request.number) || github.ref_name }}"
           VERSION="${VERSION#v}"
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "Building version: ${VERSION}"
@@ -109,7 +110,8 @@ jobs:
       - name: Set up version
         id: version
         run: |
-          VERSION="${{ github.ref_name }}"
+          # A tag vX.Y.Z gives X.Y.Z; a PR (ref_name "N/merge", no semver) gives 0.0.0-pr.N
+          VERSION="${{ github.event_name == 'pull_request' && format('0.0.0-pr.{0}', github.event.pull_request.number) || github.ref_name }}"
           VERSION="${VERSION#v}"
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "Chart version: ${VERSION}"
