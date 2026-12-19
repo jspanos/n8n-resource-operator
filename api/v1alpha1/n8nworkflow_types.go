@@ -92,6 +92,14 @@ type N8nWorkflowSpec struct {
 	// +optional
 	Active bool `json:"active"` // no omitempty: r.Update would drop false and the default would make it true
 
+	// ErrorWorkflowRef names another N8nWorkflow in the same namespace to run when
+	// this one fails. The operator sets settings.errorWorkflow to that workflow's n8n ID,
+	// which n8n assigns on create and so cannot be written in the spec. Until the
+	// referenced workflow has an ID, this one is not synced (Ready=False,
+	// reason ErrorWorkflowNotReady).
+	// +optional
+	ErrorWorkflowRef string `json:"errorWorkflowRef,omitempty"`
+
 	// The n8n workflow definition
 	// +kubebuilder:validation:Required
 	Workflow WorkflowSpec `json:"workflow"`
@@ -149,6 +157,9 @@ const (
 	ReasonActivationError = "ActivationError"
 	ReasonAPIError        = "APIError"
 	ReasonDeleting        = "Deleting"
+	// ReasonErrorWorkflowNotReady: spec.errorWorkflowRef names a workflow that does
+	// not exist yet or has no n8n ID yet
+	ReasonErrorWorkflowNotReady = "ErrorWorkflowNotReady"
 )
 
 // +kubebuilder:object:root=true

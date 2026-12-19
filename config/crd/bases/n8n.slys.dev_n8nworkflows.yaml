@@ -65,6 +65,14 @@ spec:
                 default: true
                 description: Whether the workflow should be active
                 type: boolean
+              errorWorkflowRef:
+                description: |-
+                  ErrorWorkflowRef names another N8nWorkflow in the same namespace to run when
+                  this one fails. The operator sets settings.errorWorkflow to that workflow's n8n ID,
+                  which n8n assigns on create and so cannot be written in the spec. Until the
+                  referenced workflow has an ID, this one is not synced (Ready=False,
+                  reason ErrorWorkflowNotReady).
+                type: string
               instanceRef:
                 description: |-
                   InstanceRef references an N8nInstance by name
